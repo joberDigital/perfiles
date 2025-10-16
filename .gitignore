@@ -1,0 +1,12 @@
+Directorios de Node.js (Si volvieras a usar Express)
+
+node_modules/
+
+Archivos de entorno local
+
+.env
+
+Archivos de caché/temporales comunes
+
+*.log
+.DS_Store
