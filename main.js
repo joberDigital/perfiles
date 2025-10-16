@@ -1,24 +1,134 @@
-import { ProfileRepository } from './modules/profile-repository.js'; // The client-side instance
-import { initializeProfileDisplay } from './modules/profile-app-core.js'; 
-
-// 🚨 CRITICAL: REPLACE THIS PLACEHOLDER with the Web App URL from Step 1 deployment.
-const API_URL = VITE_APP_SCRIPT_URL; 
+// --- CRITICAL CONFIGURATION ---
+// 🚨 CRÍTICO: La URL ahora se lee desde la variable de entorno VITE_APP_SCRIPT_URL.
+// ¡Asegúrate de que esta variable esté configurada en Vercel y tu .env!
+const API_URL = import.meta.env.VITE_APP_SCRIPT_URL; 
 
 // This stores the array of raw profile data retrieved from the server.
 let clientProfilesData = [];
 let currentCardIndex = 0;
 
-initializeProfileDisplay()
+
+// --- DOM UTILS (Moved to main.js for single file compatibility) ---
+
+function getElementById(id) {
+    return document.getElementById(id);
+}
+
+function createStyledElement(tag, classString, content = '') {
+    const element = document.createElement(tag);
+    if (classString) {
+        element.className = classString;
+    }
+    if (content) {
+        element.innerHTML = content;
+    }
+    return element;
+}
+
+
+// --- PROFILE MODEL & REPOSITORY LOGIC (Combined) ---
+
+const FIELD_MAP = [
+    // [Index, PropertyName]
+    [0, 'id'],         
+    [1, 'title'],       
+    [2, 'body'],          
+    [3, 'imageUrl'],          
+    [4, 'buttonText'],       
+    [5, 'cardBgClasses'],      
+    [6, 'imageContainerClasses'],      
+    [7, 'titleClasses'],      
+    [8, 'bodyClasses'],    
+    [9, 'buttonClasses'],
+];
+
+const DOM_BUILDER_MAP = {
+    'image-container': (profileInstance) => {
+        const styleMap = profileInstance.getStyleMap();
+        
+        const imageContainer = createStyledElement('div', styleMap.imageContainer);
+        
+        const image = createStyledElement('img', 'w-full h-full object-cover', '');
+        image.src = profileInstance.imageUrl;
+        image.alt = profileInstance.title;
+
+        imageContainer.appendChild(image);
+        return imageContainer;
+    },
+
+    'title-text': (profileInstance) => {
+        const styleMap = profileInstance.getStyleMap();
+        return createStyledElement('h1', styleMap.title, profileInstance.title);
+    },
+
+    'body-text': (profileInstance) => {
+        const styleMap = profileInstance.getStyleMap();
+        const utils1 = createStyledElement('p', styleMap.body, profileInstance.body);
+        utils1.onclick = (e) => {
+            e.stopPropagation();
+            console.log(`Action: ${profileInstance.body} for ${profileInstance.body}`);
+        };
+        return utils1
+    },
+
+    'action-button': (profileInstance) => {
+        const styleMap = profileInstance.getStyleMap();
+        
+        const button = createStyledElement('button', styleMap.button, profileInstance.buttonText);
+        
+        button.onclick = (e) => {
+             e.stopPropagation();
+             console.log(`Action: ${profileInstance.buttonText} for ${profileInstance.title}`);
+        };
+        return button;
+    },
+};
+
+
+class ProfileCardModel {
+    constructor(dataArray) {
+        if (!Array.isArray(dataArray) || dataArray.length !== FIELD_MAP.length) {
+            throw new Error(`Profile data structure invalid: expected array of length ${FIELD_MAP.length}.`);
+        }
+
+        for (const [index, propertyName] of FIELD_MAP) {
+            this[propertyName] = dataArray[index];
+        }
+    }
+
+    getStyleMap() {
+        return {
+            cardBg: this.cardBgClasses,
+            imageContainer: this.imageContainerClasses,
+            title: this.titleClasses,
+            body: this.bodyClasses,
+            button: this.buttonClasses
+        };
+    }
+
+    renderComponent(componentName) {
+        if (!DOM_BUILDER_MAP[componentName]) {
+            console.warn(`[DOM Builder] Component map '${componentName}' not found.`);
+            return null;
+        }
+        // Pass the instance itself to the builder map function
+        return DOM_BUILDER_MAP[componentName](this);
+    }
+}
+
+
+// --- UI and Status Management ---
+
 /**
  * Utility to update the status message on the UI.
  */
-export function updateStatus(message, bgColor = 'bg-gray-100') {
-    const statusEl = document.getElementById('status-message');
+function updateStatus(message, bgColor = 'bg-gray-100') {
+    const statusEl = getElementById('status-message');
     const parentEl = statusEl.parentElement;
     statusEl.textContent = message;
     
     // Reset background colors
-    parentEl.className = parentEl.className.replace(/bg-(red|green|yellow)-\d+/, '');
+    parentEl.className = parentEl.className.replace(/bg-(red|green|yellow)-\d+/g, ''); 
     parentEl.classList.add(bgColor);
     parentEl.classList.add('bg-gray-100');
 }
@@ -26,14 +136,14 @@ export function updateStatus(message, bgColor = 'bg-gray-100') {
 /**
  * Renders the profile card at the current global index from clientProfilesData.
  */
-export function renderProfileCard(cardIndex) {
-    const container = document.getElementById("profile-cards-container");
-    const indexDisplay = document.getElementById('index-display');
+function renderProfileCard(cardIndex) {
+    const container = getElementById("profile-cards-container");
+    const indexDisplay = getElementById('index-display');
     container.innerHTML = ''; 
 
     if (clientProfilesData.length === 0) {
          container.innerHTML = '<p class="text-gray-500 text-center">No profiles found on server.</p>';
-         indexDisplay.textContent = 'Index: N/A';
+         indexDisplay.textContent = 'Índice: N/A';
          return;
     }
 
@@ -45,17 +155,24 @@ export function renderProfileCard(cardIndex) {
     
     // 1. Read the raw data array
     const rawDataArray = clientProfilesData[cardIndex];
-    // 2. Create a temporary client-side ProfileRepository instance for rendering
-    const profile = new ProfileRepository(rawDataArray); 
+    
+    // 2. Create a ProfileCardModel instance for rendering
+    let profile;
+    try {
+        profile = new ProfileCardModel(rawDataArray); 
+    } catch (e) {
+        console.error("Error creating ProfileCardModel:", e.message, rawDataArray);
+        container.innerHTML = '<p class="text-red-600 text-center">Error de datos: estructura de perfil inválida.</p>';
+        return;
+    }
 
-    if (!profile) return; // Should not happen with valid data
 
     const styleMap = profile.getStyleMap();
     
     // 3. Create the main card container
     const cardDiv = createStyledElement('div', `max-w-sm mx-auto p-6 text-center rounded-xl shadow-2xl transition-all duration-300 ${styleMap.cardBg}`, '');
 
-    // 4. Render and append components using the client-side instance
+    // 4. Render and append components
     const imageComponent = profile.renderComponent('image-container');
     if (imageComponent) cardDiv.appendChild(imageComponent);
 
@@ -73,14 +190,21 @@ export function renderProfileCard(cardIndex) {
 
     // 6. Update UI state
     currentCardIndex = cardIndex;
-    indexDisplay.textContent = `Index: ${currentCardIndex} (ID: ${profile.id}) / Total: ${clientProfilesData.length}`;
+    indexDisplay.textContent = `Índice: ${currentCardIndex + 1} (ID: ${profile.id}) / Total: ${clientProfilesData.length}`;
 }
 
+// --- CORE CRUD OPERATIONS ---
+
 /**
- * Fetches all profiles from the Google Sheets App Script (using GET).
+ * R (Read): Fetches all profiles from the Google Sheets App Script (using GET).
  */
 async function fetchProfilesAndRender(renderIndex = 0) {
-    updateStatus('Connecting to Google Sheet App Script...', 'bg-gray-200');
+    if (!API_URL || API_URL === 'undefined' || API_URL === "") {
+        updateStatus('Error: API_URL no está configurada. Verifica tu archivo .env o la configuración de Vercel.', 'bg-red-400');
+        return;
+    }
+
+    updateStatus('Conectando a Google Sheet App Script...', 'bg-gray-200');
     try {
         // READ: Use GET request
         const response = await fetch(API_URL, { method: 'GET' });
@@ -91,38 +215,30 @@ async function fetchProfilesAndRender(renderIndex = 0) {
         // The server returns data in the 'data' field of the JSON payload
         clientProfilesData = jsonResponse.data || []; 
         
-        updateStatus(`Successfully loaded ${clientProfilesData.length} profiles from Google Sheet.`, 'bg-green-200');
+        updateStatus(`Carga exitosa: ${clientProfilesData.length} perfiles desde Google Sheet.`, 'bg-green-200');
         renderProfileCard(renderIndex);
 
     } catch (error) {
         console.error('Fetch failed:', error);
-        updateStatus(`Failed to connect to App Script. Did you deploy it?`, 'bg-red-200');
+        updateStatus(`Fallo de conexión. ¿Está el App Script desplegado correctamente?`, 'bg-red-200');
     }
 }
 
 
-// --- CRUD Implementation Functions ---
-
 /**
- * 1. OBTAINS DATA: Reads data from the HTML form.
- * 2. CALLS CREATE: Sends data to the App Script via POST with action: 'CREATE'.
- * 3. UPDATES VIEW: Re-fetches all data and renders the new card.
+ * C (Create): Handles form data submission and sends to the App Script.
  */
-export async function handleCreateNewProfile(formData) {
-    updateStatus('Creating new profile via POST...', 'bg-yellow-200');
+async function handleCreateNewProfile(formData) {
+    updateStatus('Creando nuevo perfil vía POST...', 'bg-yellow-200');
 
-    // 1. Convert form data object into a simple object (ID is generated on the server)
-    const postBody = { action: 'CREATE' };
-    postBody.data = {};
+    // 1. Convert form data into the required POST body structure (action and data payload)
+    const postBody = { action: 'CREATE', data: {} };
     for (const [key, value] of formData.entries()) {
-        if (key !== 'cardBgClasses' && key !== 'imageContainerClasses' && key !== 'titleClasses' && key !== 'bodyClasses' && key !== 'buttonClasses') {
-            postBody.data[key] = value;
-        } else {
-            // Keep CSS classes as strings
+        // Exclude the submit button itself
+        if (key !== 'submit') { 
             postBody.data[key] = value;
         }
     }
-
 
     try {
         // 2. Execute the CREATE operation via HTTP POST
@@ -136,37 +252,41 @@ export async function handleCreateNewProfile(formData) {
 
         const result = await response.json();
         
-        if (!result.data || !result.success) throw new Error(`Server script failed: ${result.message}`);
+        if (!result.success) throw new Error(`Server script failed: ${result.message}`);
         
-        updateStatus(`Profile created successfully (ID: ${result.id}).`, 'bg-green-200');
+        updateStatus(`Perfil creado exitosamente (ID: ${result.id}).`, 'bg-green-200');
         
-        // 3. Re-fetch all data to get the new profile and then render the last one
-        await fetchProfilesAndRender(clientProfilesData.length);
+        // 3. Re-fetch all data and render the new card (which will be the last one)
+        // Pass a large index to ensure it lands on the new record
+        await fetchProfilesAndRender(clientProfilesData.length); 
 
     } catch (error) {
         console.error("CREATE failed:", error);
-        updateStatus(`CREATE failed. Details: ${error.message}`, 'bg-red-200');
+        updateStatus(`Fallo al CREAR. Detalles: ${error.message}`, 'bg-red-200');
     }
 }
 
 /**
- * 1. Gets the current profile ID.
- * 2. Calls the App Script via POST with action: 'DELETE'.
- * 3. Updates the view.
+ * D (Delete): Deletes the currently displayed profile.
  */
-export async function handleDeleteCurrentProfile() {
+async function handleDeleteCurrentProfile() {
     if (clientProfilesData.length === 0) {
-        updateStatus("Cannot delete: No cards available.", 'bg-yellow-200');
+        updateStatus("No se puede eliminar: No hay tarjetas disponibles.", 'bg-yellow-200');
         return;
     }
 
     const profileToDelete = clientProfilesData[currentCardIndex];
-    const profileIdToDelete = profileToDelete[0]; // ID is always the first element
+    const profileIdToDelete = profileToDelete[0]; // ID is always the first element (index 0)
 
-    updateStatus(`Requesting delete for ID: ${profileIdToDelete}...`, 'bg-red-300');
+    if (!profileIdToDelete) {
+        updateStatus("Error: No se encontró ID válido para eliminar.", 'bg-red-400');
+        return;
+    }
+
+    updateStatus(`Solicitando eliminación para ID: ${profileIdToDelete}...`, 'bg-red-300');
 
     try {
-        // 2. Execute the DELETE operation via HTTP POST
+        // 1. Execute the DELETE operation via HTTP POST
         const response = await fetch(API_URL, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -179,77 +299,67 @@ export async function handleDeleteCurrentProfile() {
         if (!response.ok) throw new Error(`Server error! Status: ${response.status}`);
         
         const result = await response.json();
-        if (!result.success) throw new Error(`Delete failed: ${result.message}`);
+        if (!result.success) throw new Error(`Fallo de eliminación: ${result.message}`);
 
-        // Determine the index to render next
+        // 2. Determine the index to render after deletion
         let nextIndexToRender = currentCardIndex;
         if (nextIndexToRender >= clientProfilesData.length - 1) {
+            // If the deleted item was the last one, render the new last one, or 0 if empty
             nextIndexToRender = Math.max(0, clientProfilesData.length - 2); 
         }
         
-        updateStatus(`Successfully deleted profile ID: ${result.id}.`, 'bg-red-200');
+        updateStatus(`Perfil eliminado exitosamente (ID: ${result.id}).`, 'bg-red-200');
         
         // 3. Re-fetch all data and render the next appropriate card
         await fetchProfilesAndRender(nextIndexToRender);
 
     } catch (error) {
         console.error("DELETE failed:", error);
-        updateStatus(`DELETE failed. Details: ${error.message}`, 'bg-red-200');
+        updateStatus(`Fallo al ELIMINAR. Detalles: ${error.message}`, 'bg-red-200');
     }
 }
 
 
 // --- Navigation Handlers ---
 
-export function showNextCard() {
+function showNextCard() {
     let nextIndex = currentCardIndex + 1;
     if (nextIndex >= clientProfilesData.length) {
         nextIndex = 0; // Loop back to the start
     }
     renderProfileCard(nextIndex);
-    updateStatus(`Showing profile at index ${nextIndex}.`, 'bg-gray-100');
+    updateStatus(`Mostrando perfil en índice ${nextIndex + 1}.`, 'bg-gray-100');
 }
 
-export function showPreviousCard() {
+function showPreviousCard() {
     let prevIndex = currentCardIndex - 1;
     if (prevIndex < 0) {
         prevIndex = clientProfilesData.length - 1; // Loop to the end
     }
     renderProfileCard(prevIndex);
-    updateStatus(`Showing profile at index ${prevIndex}.`, 'bg-gray-100');
+    updateStatus(`Mostrando perfil en índice ${prevIndex + 1}.`, 'bg-gray-100');
 }
 
 
 // --- App Initialization and DOM Wiring ---
 
-function createStyledElement(tag, classString, content = '') {
-    const element = document.createElement(tag);
-    if (classString) {
-        element.className = classString;
-    }
-    if (content) {
-        element.innerHTML = content;
-    }
-    return element;
-}
-
 window.onload = () => {
-    // Wire up buttons (same as before)
-    document.getElementById('create-modal-btn').onclick = () => document.getElementById('create-modal').classList.remove('hidden');
-    document.getElementById('delete-btn').onclick = handleDeleteCurrentProfile;
-    document.getElementById('prev-btn').onclick = showPreviousCard;
-    document.getElementById('next-btn').onclick = showNextCard;
-    document.getElementById('cancel-btn').onclick = () => document.getElementById('create-modal').classList.add('hidden');
+    // Wire up buttons 
+    getElementById('create-modal-btn').onclick = () => getElementById('create-modal').classList.remove('hidden');
+    getElementById('delete-btn').onclick = handleDeleteCurrentProfile;
+    getElementById('prev-btn').onclick = showPreviousCard;
+    getElementById('next-btn').onclick = showNextCard;
+    getElementById('cancel-btn').onclick = () => getElementById('create-modal').classList.add('hidden');
 
     // Wire up the CREATE form submission
-    document.getElementById('create-form').onsubmit = async (e) => {
+    getElementById('create-form').onsubmit = async (e) => {
         e.preventDefault();
         const formData = new FormData(e.target);
         await handleCreateNewProfile(formData);
-        document.getElementById('create-modal').classList.add('hidden');
+        getElementById('create-modal').classList.add('hidden');
         e.target.reset(); // Clear the form
     };
 
-    // Initial data fetch
+    // Initial data fetch (R - Read)
     fetchProfilesAndRender();
 };
